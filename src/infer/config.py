@@ -12,7 +12,13 @@ DEFAULT_MODEL = "Qwen/Qwen2.5-0.5B-Instruct"
 
 @dataclass
 class ModelConfig:
-    """The subset of a HuggingFace Qwen2 config.json the runtime needs."""
+    """The subset of a HuggingFace config.json the runtime needs (Qwen2, or Llama without biases).
+
+    Qwen2 is Llama plus a bias on the q/k/v projections, so one implementation serves both:
+    ``attention_bias`` switches the bias off for ``model_type: llama`` (e.g. ShardForge exports).
+    ``real_vocab_size`` (ShardForge's ``shardforge.real_vocab_size``) marks embedding rows past the
+    tokenizer's vocabulary as padding; their logits are masked so they are never sampled.
+    """
 
     vocab_size: int = 151936
     hidden_size: int = 896
@@ -25,6 +31,9 @@ class ModelConfig:
     rms_norm_eps: float = 1e-6
     tie_word_embeddings: bool = True
     eos_token_ids: list[int] = field(default_factory=lambda: [151645, 151643])
+    model_type: str = "qwen2"
+    attention_bias: bool = True
+    real_vocab_size: int | None = None
 
     @property
     def head_dim(self) -> int:
@@ -51,6 +60,16 @@ class ModelConfig:
             for tok in val if isinstance(val, list) else [val]:
                 if tok not in eos:
                     eos.append(int(tok))
+        model_type = raw.get("model_type", "qwen2")
+        if model_type not in ("qwen2", "llama"):
+            raise ValueError(f"unsupported model_type {model_type!r} (qwen2 or llama)")
+        if raw.get("rope_scaling"):
+            raise ValueError("rope_scaling is not supported")
+        head_dim = raw.get("head_dim")
+        if head_dim is not None and head_dim != raw["hidden_size"] // raw["num_attention_heads"]:
+            raise ValueError(f"head_dim {head_dim} != hidden_size / num_attention_heads is not supported")
+        if raw.get("mlp_bias"):
+            raise ValueError("mlp_bias is not supported")
         rope_theta = raw.get("rope_theta")
         if rope_theta is None:  # transformers 5 writes rope_parameters instead
             rope_theta = (raw.get("rope_parameters") or {}).get("rope_theta", 10000.0)
@@ -66,6 +85,9 @@ class ModelConfig:
             rms_norm_eps=raw.get("rms_norm_eps", 1e-6),
             tie_word_embeddings=raw.get("tie_word_embeddings", False),
             eos_token_ids=eos,
+            model_type=model_type,
+            attention_bias=bool(raw.get("attention_bias", model_type == "qwen2")),
+            real_vocab_size=(raw.get("shardforge") or {}).get("real_vocab_size"),
         )
 
 

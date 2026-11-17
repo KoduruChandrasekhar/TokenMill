@@ -1,4 +1,4 @@
-"""Load Qwen2 weights straight from .safetensors files into our own modules.
+"""Load Qwen2 (or bias-free Llama) weights straight from .safetensors files into our own modules.
 
 Checkpoint names map onto our modules, except that q/k/v_proj are concatenated into qkv_proj and
 gate/up_proj into gate_up_proj. The output layer is tied to the embedding when the config says so.

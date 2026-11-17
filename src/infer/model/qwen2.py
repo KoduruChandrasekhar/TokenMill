@@ -49,7 +49,11 @@ class Qwen2ForCausalLM(nn.Module):
         return self.norm(x)
 
     def compute_logits(self, hidden: torch.Tensor) -> torch.Tensor:
-        return F.linear(hidden, self.output_weight)
+        logits = F.linear(hidden, self.output_weight)
+        real = self.cfg.real_vocab_size
+        if real is not None and real < logits.shape[-1]:
+            logits[..., real:] = float("-inf")     # padding rows of the embedding: never sampled
+        return logits
 
 
 # ---------------------------------------------------------------------------------------------
