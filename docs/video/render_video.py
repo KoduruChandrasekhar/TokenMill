@@ -338,7 +338,7 @@ def close_draw(t, dur):
     d = ImageDraw.Draw(im)
     d.text((90, 200), "infer", font=F_TITLE, fill=INK)
     rows = ["src/infer        the engine, scheduler, paged KV cache, CUDA graphs, API",
-            "tests/           97 CPU tests, 5 GPU tests, fp32 golden set",
+            "tests/           100 CPU tests, 5 GPU tests, fp32 golden set",
             "bench/results    every raw run, figures, results.md",
             "docs/showcase    the interactive results page"]
     for k, r in enumerate(rows):

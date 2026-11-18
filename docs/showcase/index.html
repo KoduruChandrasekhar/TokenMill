@@ -700,7 +700,7 @@ footer p + p { margin-top: 8px; }
       ["50 × 64 tokens", "match HuggingFace in fp32 token for token, through every engine configuration: paged, contiguous, prefix caching, chunked prefill, forced preemption by recompute and by swap, static batching."],
       [String(D.fp16_tolerance), "is how far HuggingFace's own fp16 logits move between batch 1 and batch 8 on the T4. Our fp16 logits must stay within it, and a token may differ only at a near-tie."],
       ["5 of 5", "GPU-only tests pass on the T4: fp16 logits, golden near-ties, batch invariance, and CUDA graphs against eager, exact in fp32."],
-      ["97 tests", "run on a laptop CPU in about two minutes with a tiny random model: layers, allocator properties, scheduler decisions, the API contract and disconnects."],
+      ["100 tests", "run on a laptop CPU in about four minutes with a tiny random model: layers, allocator properties, scheduler decisions, the API contract and disconnects."],
       [fmt(D.soak.totals.completed) + " / " + fmt(D.soak.totals.completed + D.soak.totals.failed), `requests completed in a 30-minute soak at 4 requests/s; GPU memory and all ${fmt(D.soak.free_blocks[0])} KV blocks identical at every idle check.`],
       ["1 near-tie", "in 3,200 golden positions: a 9.5e-6 gap where HuggingFace disagrees with itself, recorded and allowed, and no other divergence."],
     ];

@@ -6,7 +6,7 @@ in a **paged block pool with preemption**, streams tokens over an **OpenAI-compa
 exposes Prometheus metrics. A benchmark suite compares it against naive HuggingFace serving, static
 batching, a contiguous-cache variant of itself, and vLLM on the same T4.
 
-> **Status.** Everything below is implemented and measured. On CPU the fast suite (97 tests, tiny
+> **Status.** Everything below is implemented and measured. On CPU the fast suite (100 tests, tiny
 > model, ~3 min) and the real-weights suite (28 tests, ~12 min) pass, including the fp32 golden check
 > through every engine configuration. On a Kaggle T4 the GPU tests (fp16 near-ties, CUDA-graph capture)
 > pass and the full benchmark ran: ~17 GPU hours over nine notebook runs. Every number in this README
@@ -25,7 +25,7 @@ server on a laptop CPU end to end, the T4 recording, and the results (made by th
 
 ## Contents
 
-- [Architecture](#architecture) · [Quick start](#quick-start) · [What is implemented](#what-is-implemented)
+- [Architecture](#architecture) · [Quick start](#quick-start) · [Serving ShardForge checkpoints](#serving-shardforge-checkpoints-llama-format) · [What is implemented](#what-is-implemented)
 - [Results](#results) · [Correctness](#correctness) · [Design decisions](#design-decisions)
 - [Benchmark methodology](#benchmark-methodology) · [Limitations](#limitations) · [Repo layout](#repo-layout) · [References](#references)
 
@@ -125,12 +125,36 @@ Useful flags: `--cache-type paged|contiguous`, `--engine continuous|static`,
 `--cuda-graph-max-batch`, `--cuda-graph-context-step`, `--cuda-graph-reserve-mb`), `--max-waiting 1000` (503 beyond it), `--request-timeout`, `--debug-steps` (one log
 line per step: batch size, prefill/decode tokens, step ms, KV usage).
 
+## Serving ShardForge checkpoints (Llama format)
+
+ShardForge, a separate project, is my from-scratch distributed training engine for 2×T4 GPUs
+(data parallelism, ZeRO 1–3, fp16 with its own loss scaler, Triton kernels). Its `shardforge export` writes a HuggingFace-style Llama checkpoint (`config.json` with
+`model_type: llama`, `model.safetensors`, `tokenizer.json`), and this server serves it unchanged:
+
+```bash
+python -m infer.serve --model /path/to/ShardForge/exports/small_main --port 8000
+```
+
+Qwen2 is Llama plus a bias on the q/k/v projections, so one implementation covers both: for
+`model_type: llama` the loader turns `attention_bias` off. ShardForge pads its embedding from the
+tokenizer's 50,257 tokens to 50,304 for fast matmuls and records the real size in
+`config.json` (`shardforge.real_vocab_size`); logits past it are masked, so padding ids are never
+sampled. Configs this runtime would get wrong are refused at load time: `rope_scaling`, `mlp_bias`, and
+`head_dim` different from `hidden_size / num_attention_heads`. ShardForge trains base models with no
+chat template, so use `/v1/completions`; `/v1/chat/completions` answers 400 and says why.
+
+Checked three ways: `tests/test_llama.py` builds a tiny random `LlamaForCausalLM` with transformers and
+requires HF's logits and HF's greedy tokens through the paged engine; and ShardForge's own
+`check-export` ran its trained `small` model (12 layers, 768 wide, GQA 12/4, 1.26B training tokens)
+through ShardForge, transformers and this engine — **20/20 prompts × 64 greedy tokens identical** in fp32
+(`ShardForge/bench/results/check_export_three_way_small_main.json`).
+
 ## What is implemented
 
 | Plan part | Where | Notes |
 |---|---|---|
 | 1. Naive baseline (A) | `baselines/naive_hf.py`, `baselines/make_golden.py` | `/generate` + OpenAI route; asyncio lock held until `generate()` really stops (shielded join on disconnect); golden set + fp16 tolerance |
-| 2. Model from scratch | `src/infer/model/` | safetensors loader with QKV and gate/up fusion and tied output; RMSNorm/RoPE casts mirror HF; contiguous single-sequence cache reference path |
+| 2. Model from scratch | `src/infer/model/` | safetensors loader with QKV and gate/up fusion and tied output; RMSNorm/RoPE casts mirror HF; contiguous single-sequence cache reference path; Qwen2 and Llama-format checkpoints (ShardForge exports) |
 | 3. Static batching (B) | `src/infer/engine/static_engine.py` | left padding, masks, per-row positions `mask.cumsum(-1) - 1`; B requests or W ms; waste counter |
 | 4. Continuous batching (C) | `engine/scheduler.py`, `engine/engine.py`, `kv/contiguous.py`, `api/server.py` | step loop on its own thread, inbox + wake event, slot cache, SSE, incremental detokenization, stop strings, abort on disconnect |
 | 5. Paged KV + preemption (D) | `kv/block_allocator.py`, `kv/paged_cache.py`, `kv/context.py` | block tables, slot mapping, batched write, gather-based paged attention, pool sizing + `--kv-cache-mb`, watermark admission, LIFO preemption by recompute **or swap** |
@@ -347,8 +371,8 @@ Each choice lists the alternative and the measurement that decides it (`bench/ru
 
 ## Limitations
 
-- Single GPU, small models (the runtime implements the Qwen2 architecture; Qwen2.5-1.5B would also
-  load, larger models are out of scope). No tensor or pipeline parallelism.
+- Single GPU, small models (the runtime implements the Qwen2 architecture and Llama without rope
+  scaling; Qwen2.5-1.5B would also load, larger models are out of scope). No tensor or pipeline parallelism.
 - Chunked prefill is opt-in (`--enable-chunked-prefill`). Without it, a long prompt's prefill occupies
   a whole step and delays every running stream by that step, and a prompt longer than the token budget
   runs alone. CUDA graphs only cover pure decode steps, so mixed chunked steps run eagerly.
