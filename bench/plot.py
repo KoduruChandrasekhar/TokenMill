@@ -128,7 +128,7 @@ def plot_experiments(agg: pd.DataFrame, out: Path) -> None:
             continue
         finite = w.load[w.load.apply(math.isfinite)]
         fmax = finite.max() if len(finite) else 1.0
-        ticks = sorted(set(w.load.apply(lambda v: v if math.isfinite(v) else fmax * 2)))
+        ticks = sorted(set(_xpos(w.load, fmax)))
         fig, axes = plt.subplots(1, 3, figsize=(12, 3.6))
         for ax, col, ylabel, scale in ((axes[0], "throughput_mean", "output tokens / s", 1),
                                        (axes[1], "ttft_p99_mean", "p99 TTFT (ms)", 1e3),
